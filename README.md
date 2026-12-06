@@ -22,8 +22,8 @@ In Lab 3 I did passive footprinting, where I only collected information without 
 My objectives for this lab were to:
 
 1. Identify my own attacker host and confirm I could reach an authorized target.
-2. Demonstrate **at least five distinct active footprinting activities**.
-3. Interpret each result honestly — separating what the evidence *proves*, what it only *suggests*, and what it *cannot establish* — with no exploitation or destructive testing.
+2. Demonstrate **several distinct active footprinting activities** (I ended up with seven).
+3. Interpret each result honestly — separating what the evidence *proves*, what it only *suggests*, and what it *cannot establish* — and attach a confidence level to every finding, with no exploitation or destructive testing.
 
 > **Scope & authorization:** `pentest-ground.com` is a deliberately vulnerable practice target hosted by Pentest-Tools for legal security-testing practice, and it is on the approved target list for this lab. I limited myself to reconnaissance and service enumeration only — no exploitation, brute-forcing, password attacks, persistence, or destructive testing.
 
@@ -35,7 +35,7 @@ My objectives for this lab were to:
 |---|---|---|
 | **Attacker** | Kali Linux | 10.0.2.15 |
 | **Target** | pentest-ground.com | Resolves to **178.79.134.182** (rDNS: `178-79-134-182.ip.linodeusercontent.com`) |
-| **Tools** | Nmap, WhatWeb, Gobuster | Standard Kali reconnaissance tools |
+| **Tools** | Nmap, WhatWeb, Gobuster, curl | Standard Kali reconnaissance tools |
 
 **Why this target:** Pentest-Ground is intentionally set up for authorized security testing and exposes real web services, so it let me practise active footprinting against a live host while staying fully within legal and ethical boundaries.
 
@@ -45,9 +45,9 @@ My objectives for this lab were to:
 
 ## 3. Active Footprinting Activities
 
-### Activity 1 — TCP Port Scan
+Each activity below follows the same format: the command, the evidence, the finding, my interpretation, and a confidence rating.
 
-I started with a default Nmap scan of the top 1000 TCP ports to see what was reachable.
+### Activity 1 — TCP Port Scan
 
 ```bash
 nmap -Pn pentest-ground.com
@@ -55,22 +55,15 @@ nmap -Pn pentest-ground.com
 
 ![Port scan](images/act1-portscan.png)
 
-**Finding:** The host (`178.79.134.182`) showed **996 filtered** ports and **4 open** ports:
+**Finding:** The host showed **996 filtered** ports and **4 open** ports: 21/tcp (ftp), 80/tcp (http), 443/tcp (https), 7001/tcp (afs3-callback — a default guess).
 
-| Port | State | Service (default guess) |
-|---|---|---|
-| 21/tcp | open | ftp |
-| 80/tcp | open | http |
-| 443/tcp | open | https |
-| 7001/tcp | open | afs3-callback |
+**Interpretation:** The large number of *filtered* ports tells me a firewall is actively dropping probes — good defensive behaviour, not an error on my side. These four open ports are the reachable attack surface. The service names here are only Nmap's port-number guesses, which I verify next.
 
-**Interpretation:** The large number of *filtered* ports tells me a firewall is actively dropping probes — that's good defensive behaviour, not an error on my side. These four open ports are the reachable attack surface. Importantly, the service names here are just Nmap's guesses based on the port number, so I verified them in the next step.
+**Confidence:** High — the open ports were consistently reachable across scans.
 
 ---
 
 ### Activity 2 — Service & Version Detection
-
-Next I used version detection (`-sV`) on the open ports to find out what software is really running.
 
 ```bash
 nmap -sV -Pn -p 21,80,443,7001 pentest-ground.com
@@ -78,22 +71,15 @@ nmap -sV -Pn -p 21,80,443,7001 pentest-ground.com
 
 ![Service and version detection](images/act2-service-version.png)
 
-**Finding:**
+**Finding:** 21/tcp `ftp?` (version not confirmed), 80/tcp **nginx 1.31.10**, 443/tcp **nginx 1.31.10**, 7001/tcp **Oracle WebLogic admin httpd**.
 
-| Port | Service | Version |
-|---|---|---|
-| 21/tcp | ftp? | (service present, version not confirmed) |
-| 80/tcp | http | nginx 1.31.10 |
-| 443/tcp | ssl/http | nginx 1.31.10 |
-| 7001/tcp | ssl/http | **Oracle WebLogic admin httpd** |
+**Interpretation:** This step surprised me most. Port 7001, which Activity 1 guessed as "afs3-callback", is actually an **Oracle WebLogic** admin service — something security-relevant the guess completely missed. It showed me never to trust the default service name.
 
-**Interpretation:** This step surprised me the most. Port 7001, which Activity 1 had labelled "afs3-callback", is actually an **Oracle WebLogic** admin service — something security-relevant that the port-number guess completely missed. It really showed me why you never trust the default service name. The web ports run **nginx 1.31.10**, and port 21 came back as `ftp?`, meaning Nmap saw a service but couldn't confirm the banner, so I noted it as uncertain rather than guessing.
+**Confidence:** High for the nginx web ports and WebLogic; Medium for port 21, which returned `ftp?` (service present, version unconfirmed).
 
 ---
 
-### Activity 3 — Nmap Default Scripts (NSE)
-
-I then ran the Nmap Scripting Engine (`-sC`) on the web ports to pull extra detail like HTTP titles and SSL certificate information.
+### Activity 3 — Default NSE Script Scan
 
 ```bash
 nmap -sC -sV -Pn -p 80,443 pentest-ground.com
@@ -101,18 +87,15 @@ nmap -sC -sV -Pn -p 80,443 pentest-ground.com
 
 ![NSE default scripts](images/act3-nse-scripts.png)
 
-**Finding:**
-- **Port 80 (HTTP):** nginx 1.31.10; the `http-title` script noted it *did not follow a redirect to https://pentest-ground.com* — the site forces HTTPS.
-- **Port 443 (HTTPS):** nginx 1.31.10; page title **"Pentest-Ground"**.
-- **SSL certificate:** `commonName = pentest-ground.com`, SAN `DNS:pentest-ground.com`, valid **2026-11-21 to 2027-02-19**.
+**Finding:** Port 80 noted it *did not follow a redirect to https://* (site forces HTTPS); port 443 title **"Pentest-Ground"**; SSL certificate `commonName = pentest-ground.com`, valid **2026-11-21 to 2027-02-19**.
 
-**Interpretation:** This confirmed the site redirects all HTTP traffic to HTTPS (a security best practice) and has a valid, correctly-named, currently-valid TLS certificate. The certificate dates also give me a solid timestamp for when this recon was done, which the Week 5 notes stressed is important for every finding.
+**Interpretation:** Confirms the HTTP→HTTPS redirect and a valid, current TLS certificate. The certificate dates give a defensible timestamp for the recon.
+
+**Confidence:** High — titles and certificate data come straight from the server.
 
 ---
 
 ### Activity 4 — Web Technology Fingerprinting (WhatWeb)
-
-Since the target is mainly a web app, I fingerprinted the web layer with WhatWeb.
 
 ```bash
 whatweb http://pentest-ground.com
@@ -120,17 +103,15 @@ whatweb http://pentest-ground.com
 
 ![WhatWeb fingerprint](images/act4-whatweb.png)
 
-**Finding:**
-- **http://** → `301 Moved Permanently`, redirecting to `https://pentest-ground.com` (server: **nginx/1.31.10**, country: United Kingdom, IP 178.79.134.182).
-- **https://** → `200 OK`, **HTML5**, server **nginx/1.31.10**, Open-Graph-Protocol (image/png), title **"Pentest-Ground"**.
+**Finding:** http:// → `301` redirect to https:// (server **nginx/1.31.10**, UK, IP 178.79.134.182); https:// → `200 OK`, **HTML5**, nginx/1.31.10, title **"Pentest-Ground"**.
 
-**Interpretation:** WhatWeb confirmed the same nginx stack from the application side and independently proved the HTTP→HTTPS redirect, which is nice because two different tools agreeing makes me more confident in the result. Knowing the web technologies defines the main web attack surface — but identifying a technology is still not proof that it can be exploited.
+**Interpretation:** A second, independent tool confirming the same nginx stack and the forced HTTPS redirect raises my confidence that the fingerprint is correct and not a single-tool artefact.
+
+**Confidence:** High — consistent with the Nmap results.
 
 ---
 
 ### Activity 5 — Directory Enumeration (Gobuster)
-
-Finally, I used Gobuster to brute-force common directory and file names to find content not linked on the homepage.
 
 ```bash
 gobuster dir -u https://pentest-ground.com -w /usr/share/wordlists/dirb/common.txt -k
@@ -138,43 +119,85 @@ gobuster dir -u https://pentest-ground.com -w /usr/share/wordlists/dirb/common.t
 
 ![Gobuster directory enumeration](images/act5-gobuster.png)
 
-**Finding:** Out of 4613 entries tested, it found:
+**Finding:** Found `/documents/` (301), `/img/` (301), and `/index.html` (200, 17408 bytes) out of 4613 entries.
 
-| Path | Status | Notes |
-|---|---|---|
-| `/documents/` | 301 | Redirect to directory |
-| `/img/` | 301 | Redirect to directory |
-| `/index.html` | 200 | Main page (17408 bytes) |
+**Interpretation:** Uncovered directories not advertised on the homepage, expanding the known footprint. Finding a directory isn't the same as finding a vulnerability.
 
-**Interpretation:** This uncovered `/documents/` and `/img/` directories that aren't advertised on the homepage, which expands the known footprint. Finding a directory isn't the same as finding a vulnerability — these are just more areas worth reviewing in an authorized assessment.
-
-> I first ran this against HTTP and got nothing useful, because the HTTP site redirects *everything* with a `301`, which made Gobuster think every path existed. Switching to **HTTPS** gave clean, real results — another small lesson in reading what the tool is actually telling you.
+**Confidence:** High over HTTPS. (Note: I first ran this on HTTP and got nothing useful because the site redirects everything with a `301` — switching to HTTPS gave clean results.)
 
 ---
 
-## 4. Analysis & Evidence Assessment
+### Activity 6 — Banner Grabbing (HTTP Headers)
 
-- **What the evidence proves:** `pentest-ground.com` (178.79.134.182) is reachable and listening on TCP ports 21, 80, 443 and 7001, with most other ports filtered. It runs **nginx 1.31.10** for web, an **Oracle WebLogic** service on port 7001, forces HTTPS with a valid TLS certificate, and exposes at least `/documents/` and `/img/`.
+```bash
+curl -I http://pentest-ground.com
+```
+
+![Banner grabbing](images/act6-banner.png)
+
+**Finding:** `HTTP/1.1 301 Moved Permanently`, **Server: nginx/1.31.10**, Content-Length 170, **Location: https://pentest-ground.com**.
+
+**Interpretation:** A direct HTTP HEAD request confirms, from the raw headers this time, both the nginx version and the forced HTTPS redirect. This is now the third independent source agreeing on the nginx stack, which is strong corroboration. It also shows the server openly advertises its exact software version in the `Server` header — minor information disclosure.
+
+**Confidence:** High — the headers come straight from the server's own response.
+
+---
+
+### Activity 7 — HTTP Enumeration (NSE http-enum)
+
+```bash
+nmap -p80 --script http-enum pentest-ground.com
+```
+
+![HTTP enumeration](images/act7-http-enum.png)
+
+**Finding:** On this run, port 80 returned **filtered**, so the `http-enum` script produced no directory listing.
+
+**Interpretation:** This is itself a meaningful result: it demonstrates the firewall filtering I noted earlier — the same port that was reachable in Activity 1 was dropped on this pass, so a single scan can never be treated as conclusive. Directory discovery was already achieved over HTTPS in Activity 5, so the overall footprint is still covered; this activity shows the importance of trying more than one method and timing.
+
+**Confidence:** Low for enumeration on this run (port filtered); but High confidence in the *observation* that the host filters inconsistently.
+
+---
+
+## 4. Summary of Findings
+
+| # | Activity | Tool | Key Result |
+|---|---|---|---|
+| 1 | Host / port scan | `nmap -Pn` | 4 open ports (21, 80, 443, 7001), 996 filtered |
+| 2 | Service & version | `nmap -sV` | nginx 1.31.10; **Oracle WebLogic** on 7001 |
+| 3 | Default scripts | `nmap -sC` | Forces HTTPS; valid TLS cert (exp. 2027-02-19) |
+| 4 | Web fingerprint | `whatweb` | nginx 1.31.10, HTML5, title "Pentest-Ground" |
+| 5 | Directory enum | `gobuster` | `/documents/`, `/img/`, `/index.html` |
+| 6 | Banner grabbing | `curl -I` | Server header leaks nginx 1.31.10; 301→HTTPS |
+| 7 | HTTP enumeration | `nmap http-enum` | Port filtered on this pass (shows filtering) |
+
+**Overall:** The target runs an nginx 1.31.10 web stack over forced HTTPS with a valid certificate, exposes an Oracle WebLogic admin service on port 7001, hides most ports behind a firewall, and has at least two reachable directories. Three independent tools agreed on the web stack, which gives high confidence in that core finding.
+
+---
+
+## 5. Analysis & Evidence Assessment
+
+- **What the evidence proves:** `pentest-ground.com` (178.79.134.182) is reachable and listening on TCP ports 21, 80, 443 and 7001, with most other ports filtered. It runs **nginx 1.31.10** for web, an **Oracle WebLogic** service on 7001, forces HTTPS with a valid TLS certificate, and exposes at least `/documents/` and `/img/`.
 - **What the evidence suggests:** The Oracle WebLogic admin service on 7001 stands out, since WebLogic has a history of serious CVEs. In a real assessment this is exactly where I'd focus CVE research next — but only with authorization.
 - **What the evidence cannot establish:** None of this confirms an exploitable vulnerability. Banners can be spoofed or back-ported, my results changed between scans because of filtering/rate-limiting, and I did no validation or exploitation.
 
 ---
 
-## 5. Limitations & Operational Risks
+## 6. Limitations & Operational Risks
 
-1. **Filtering & inconsistent results:** The host filters most ports and seems to rate-limit scans — my first broad `-sV` only returned a `tcpwrapped` result until I scanned the specific open ports. This taught me that one scan is never conclusive; results need to be corroborated.
-2. **Banner reliability & back-porting:** `-sV` relies on service banners, which admins can hide or fake, and vendors often back-port security fixes without changing the version number. So an "old-looking" version is not automatically vulnerable.
-3. **High detection footprint:** Active scans send packets straight to the target and are easily logged. Against a real production system, a scan like this would likely trigger IDS/IPS — which is exactly why I used an approved practice target and stuck to non-intrusive options.
-
----
-
-## 6. Conclusion
-
-Through five active footprinting activities — a TCP port scan, service/version detection, Nmap default scripts, web fingerprinting, and directory enumeration — I mapped `pentest-ground.com` from its reachable ports all the way down to specific service versions and hidden directories. The biggest takeaway for me was how the tools **check and correct each other**: version detection turned a meaningless "afs3-callback" guess into an Oracle WebLogic service, and a second tool confirmed the nginx stack I'd already found. It reinforced the Week 5 principle that every finding needs a source, a timestamp, an interpretation and a confidence level — and that spotting a service or a path is never, by itself, proof that it can be exploited.
+1. **Filtering & inconsistent results:** The host filters most ports and rate-limits scans — a broad `-sV` first returned only `tcpwrapped`, and port 80 was reachable in Activity 1 but filtered in Activity 7. One scan is never conclusive; results must be corroborated, which is why I used several tools.
+2. **Banner reliability & back-porting:** `-sV` and `curl` rely on service banners, which admins can hide or fake, and vendors often back-port security fixes without changing the version number. An "old-looking" version is not automatically vulnerable.
+3. **High detection footprint:** Active scans send packets straight to the target and are easily logged. Against a real production system this would likely trigger IDS/IPS — which is why I used an approved practice target and non-intrusive options only.
 
 ---
 
-## 7. References
+## 7. Conclusion
+
+Through seven active footprinting activities — port scanning, service/version detection, NSE scripts, web fingerprinting, directory enumeration, banner grabbing and HTTP enumeration — I mapped `pentest-ground.com` from its reachable ports down to specific service versions, headers and directories. The biggest takeaway was how the tools **check and correct each other**: version detection turned a meaningless "afs3-callback" guess into an Oracle WebLogic service, and three separate tools independently confirmed the nginx stack. Even the "failed" HTTP enumeration was useful, because it demonstrated the firewall's inconsistent filtering first-hand. It reinforced the Week 5 principle that every finding needs a source, a timestamp, an interpretation and a confidence level — and that spotting a service or path is never, by itself, proof that it can be exploited.
+
+---
+
+## 8. References
 
 1. Universiti Kuala Lumpur (UniKL). (2026). *Chapter 3 (Week 5): Reconnaissance & Footprinting — Analysis & Threat Intelligence* [Lecture slides].
 2. Pentest-Ground (Pentest-Tools) — authorized vulnerable practice target — https://pentest-ground.com
